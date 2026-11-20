@@ -36,22 +36,6 @@ spec:
     spec:
       initContainers:
        {{ include "common.readinessCheck.waitFor" . | nindent 8 }}
-        - name: {{ include "common.name" . }}-copy-jetty
-          image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
-          imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
-          command: ["/bin/sh","-c"]
-          args: ['cp -a /app/jetty/ /app/jetty_rw/; mkdir /app/jetty_rw/jetty/ruby_temp']
-          resources:
-            limits:
-              cpu: 400m
-              memory: 400Mi
-            requests:
-              cpu: 30m
-              memory: 200Mi
-          {{ include "common.containerSecurityContext" . | indent 10 | trim }}
-          volumeMounts:
-            - name: {{ include "common.fullname" . }}-jetty
-              mountPath: /app/jetty_rw
       containers:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
@@ -86,8 +70,6 @@ spec:
           {{ include "common.containerSecurityContext" . | indent 10 | trim }}
           resources: {{ include "common.resources" . | nindent 12 }}
           env:
-          - name: TMPDIR
-            value: '/app/jetty/ruby_temp'
           - name: ENVNAME
             value: {{ .Values.env.name }}
           - name: JAVA_OPTIONS
@@ -119,15 +101,12 @@ spec:
           - name: OTEL_CONFIG_FILE
             value: /app/jetty/config/otel/otel-config.yaml
           volumeMounts:
-          - name: {{ include "common.fullname" . }}-jetty
-            mountPath: /app/jetty
-            subPath: jetty
           - name: {{ include "common.fullname" . }}-logs
             mountPath: /var/log/onap
           - name: {{ include "common.fullname" . }}-tmp
             mountPath: /tmp
           - name: logback
-            mountPath: /tmp/logback.xml
+            mountPath: /app/jetty/config/onboarding-be/logback.xml
             subPath: logback.xml
           - name: onboarding-conf
             mountPath: /app/jetty/config/onboarding-be/config-vnfrepo.yaml
@@ -150,10 +129,6 @@ spec:
           - name: otel-config
             mountPath: /app/jetty/config/otel/otel-config.yaml
             subPath: otel-config.yaml
-          lifecycle:
-            postStart:
-              exec:
-                command: ["/bin/sh", "-c", "export LOG=/tmp/wait_logback.log; touch $LOG; export SRC=/tmp/logback.xml; export DST=/app/jetty/config/onboarding-be/; while [ ! -e $DST ]; do echo 'Waiting for $DST...' >> $LOG; sleep 5; done; sleep 2; /bin/cp -f $SRC $DST; echo 'Done' >> $LOG"]
         # side car containers
         {{ include "common.log.sidecar" . | nindent 8 }}
       serviceAccountName: {{ include "common.fullname" (dict "suffix" "read" "dot" . )}}
@@ -181,7 +156,4 @@ spec:
       - name: {{ include "common.fullname" . }}-tmp
         emptyDir:
           sizeLimit: {{ .Values.volumes.tmpSizeLimit }}
-      - name: {{ include "common.fullname" . }}-jetty
-        emptyDir:
-          sizeLimit: {{ .Values.volumes.jettySizeLimit }}
       {{- include "common.imagePullSecrets" . | nindent 6 }}
