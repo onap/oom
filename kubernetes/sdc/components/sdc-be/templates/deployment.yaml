@@ -35,22 +35,6 @@ spec:
     spec:
       initContainers:
         {{ include "common.readinessCheck.waitFor" (dict "dot" . "wait_for" .Values.readinessCheck.waitForSdcCs) | nindent 8 }}
-        - name: {{ include "common.name" . }}-copy-jetty
-          image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
-          imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
-          command: ["/bin/sh","-c"]
-          args: ['cp -a /app/jetty/ /app/jetty_rw/; mkdir /app/jetty_rw/jetty/ruby_temp']
-          resources:
-            limits:
-              cpu: 400m
-              memory: 400Mi
-            requests:
-              cpu: 30m
-              memory: 200Mi
-          {{ include "common.containerSecurityContext" . | indent 10 | trim }}
-          volumeMounts:
-            - name: {{ include "common.fullname" . }}-jetty
-              mountPath: /app/jetty_rw
       containers:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
@@ -85,8 +69,6 @@ spec:
             failureThreshold: {{ .Values.startup.failureThreshold }}
           resources: {{ include "common.resources" . | nindent 12 }}
           env:
-          - name: TMPDIR
-            value: '/app/jetty/ruby_temp'
           - name: JAVA_OPTIONS
             value: >-
               {{ .Values.config.javaOptions }}
@@ -99,22 +81,6 @@ spec:
               -Djetty.sslContext.needClientAuth={{ if .Values.jetty.truststorePassword }}true{{ else }}false{{ end }}
           - name: cassandra_ssl_enabled
             value: {{ .Values.config.cassandraSslEnabled | quote }}
-          - name: TLS_CERT
-            value: {{ .Values.be.tlsCert }}
-          - name: TLS_KEY
-            value: {{ .Values.be.tlsKey }}
-          - name: TLS_PASSWORD
-            value: {{ .Values.be.tlsPassword }}
-          - name: KEYSTORE_PATH
-            value: {{ .Values.be.keystorePath }}
-          - name: KEYSTORE_PASSWORD
-            value: {{ .Values.be.keystorePassword }}
-          - name: CA_CERT
-            value: {{ .Values.be.caCert }}
-          - name: TRUSTSTORE_PATH
-            value: {{ .Values.be.truststorePath }}
-          - name: TRUSTSTORE_PASSWORD
-            value: {{ .Values.be.truststorePassword }}
           - name: HOST_IP
             valueFrom:
               fieldRef:
@@ -133,15 +99,12 @@ spec:
           - name: OTEL_CONFIG_FILE
             value: /app/jetty/config/otel/otel-config.yaml
           volumeMounts:
-          - name: {{ include "common.fullname" . }}-jetty
-            mountPath: /app/jetty
-            subPath: jetty
           - name: {{ include "common.fullname" . }}-logs
             mountPath: /var/log/onap
           - name: {{ include "common.fullname" . }}-tmp
             mountPath: /tmp
           - name: logback
-            mountPath: /tmp/logback.xml
+            mountPath: /app/jetty/config/catalog-be/logback.xml
             subPath: logback.xml
           - name: catalog-be-config
             mountPath: /app/jetty/config/catalog-be/janusgraph.properties
@@ -165,10 +128,6 @@ spec:
             mountPath: /app/jetty/config/otel/otel-config.yaml
             subPath: otel-config.yaml
 
-          lifecycle:
-            postStart:
-              exec:
-                command: ["/bin/sh", "-c", "export SRC=/tmp/logback.xml; export DST=/app/jetty/config/catalog-be/; while [ ! -e $DST ]; do echo 'Waiting for $DST...'; sleep 5; done; sleep 2; /bin/cp -f $SRC $DST; echo 'Done copying logback.xml' ; echo 'Running BE_3_setup_key_and_trust_store.sh...' ; /app/jetty/BE_3_setup_key_and_trust_store.sh ; echo 'BE_3_setup_key_and_trust_store.sh completed' "]
         # side car containers
         {{ include "common.log.sidecar" . | nindent 8 }}
       serviceAccountName: {{ include "common.fullname" (dict "suffix" "read" "dot" . )}}
@@ -184,9 +143,6 @@ spec:
       - name: {{ include "common.fullname" . }}-tmp
         emptyDir:
           sizeLimit: {{ .Values.volumes.tmpSizeLimit }}
-      - name: {{ include "common.fullname" . }}-jetty
-        emptyDir:
-          sizeLimit: {{ .Values.volumes.jettySizeLimit }}
       - name: catalog-be-config
         configMap:
           name: {{ include "common.release" . }}-sdc-catalog-be-configmap
