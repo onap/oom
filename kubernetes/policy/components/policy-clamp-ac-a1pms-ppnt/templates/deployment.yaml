@@ -46,14 +46,10 @@ spec:
               value: "8086"
             - name: a1pmsBaseUrl
               value: {{ .Values.a1pms.baseUrl }}
-            - name: topicCommInfrastructure
-              value: kafka
             - name: kafkaServer
               value: "{{ include "common.release" . }}-{{ .Values.global.kafkaBootstrap }}"
             - name: KAFKA_GROUP_ID
               value: {{ (first .Values.kafkaUser.acls).name }}
-            - name: allowAutoCreateTopics
-              value: "false"
             - name: kafkaSecurityProtocol
               value: SASL_PLAINTEXT
             - name: kafkaSaslMechanism
@@ -67,8 +63,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
-            - name: allowTracing
-              value: {{ .Values.global.tracing.enabled | quote }}
+            {{- /* Overrides ${random.uuid}, the sync listener's consumer group, so it falls under the group ACL prefix */}}
+            - name: RANDOM_UUID
+              value: {{ (first .Values.kafkaUser.acls).name }}-$(POD_UID)
           ports: {{ include "common.containerPorts" . | nindent 12  }}
           # disable liveness probe when breakpoints set in debugger
           # so K8s doesn't restart unresponsive container
