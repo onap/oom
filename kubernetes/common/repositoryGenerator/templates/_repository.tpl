@@ -103,7 +103,9 @@
   {{- $initRoot := default $dot.Values.repositoryGenerator .initRoot -}}
   {{- $image := .image }}
   {{- $repoName := first (pluck $image $initRoot.imageRepoMapping) }}
-  {{- include "repositoryGenerator._repositoryHelper" (merge (dict "repoName" $repoName ) .) }}/{{- first (pluck $image $dot.Values.global $initRoot.global) -}}
+  {{- $defaultImage := first (pluck $image $dot.Values.global $initRoot.global) -}}
+  {{- $imageOverride := index $dot.Values (printf "%sOverride" $image) -}}
+  {{- include "repositoryGenerator._repositoryHelper" (merge (dict "repoName" $repoName ) .) }}/{{- default $defaultImage $imageOverride -}}
 {{- end -}}
 
 {{- define "repositoryGenerator.image.busybox" -}}

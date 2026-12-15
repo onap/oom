@@ -14,10 +14,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
+{{- $psqlImage := include "repositoryGenerator.image.psql" . }}
+{{- $jobName := include "common.fullname" . }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "common.fullname" . }}
+  name: {{ printf "%s-%s" ($jobName | trunc 54 | trimSuffix "-") (printf "%s/%s" $jobName $psqlImage | sha256sum | trunc 8) }}
   namespace: {{ include "common.namespace" . }}
   labels:
     app: {{ include "common.name" . }}
@@ -39,7 +41,7 @@ spec:
       {{ include "common.readinessCheck.waitFor" . | indent 6 | trim }}
       containers:
       - name: {{ include "common.name" . }}-job
-        image: {{ include "repositoryGenerator.image.psql" . }}
+        image: {{ $psqlImage }}
         imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
         {{ include "common.containerSecurityContext" . | indent 8 | trim }}
         env:
@@ -51,7 +53,7 @@ spec:
         - /bin/sh
         - -c
         - |
-          psql -U {{ .Values.postgres.config.pgUserName }}  -d {{ .Values.postgres.config.pgDatabase }}  -h $(UUI_SERVER_PG_PRIMARY_SERVICE_HOST) -f /aaa/init/postgres.sql
+          psql --single-transaction --set=ON_ERROR_STOP=1 -U {{ .Values.postgres.config.pgUserName }} -d {{ .Values.postgres.config.pgDatabase }} -h $(UUI_SERVER_PG_PRIMARY_SERVICE_HOST) -f /aaa/init/postgres.sql
         volumeMounts:
         - name: init-data
           mountPath: /aaa/init/postgres.sql
