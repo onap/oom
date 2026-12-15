@@ -1,0 +1,38 @@
+{{/*
+# Copyright © 2026 Deutsche Telekom
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+*/}}
+
+{{- define "uui.proxyUpstream" -}}
+{{- $service := .Values.service }}
+{{- $ports := include "common.servicePorts" (dict "dot" . "ports" $service.ports "serviceType" $service.type) | fromYamlArray }}
+{{- $name := include "common.servicename" . }}
+{{- with $service.suffix }}
+{{- $name = printf "%s-%s" $name . }}
+{{- end }}
+{{- printf "%s:%v" $name (index $ports 0).port }}
+{{- end }}
+
+{{- $nginx := .Subcharts.nginx }}
+{{- if not $nginx.Values.workloadEnabled }}
+{{- $values := deepCopy $nginx.Values }}
+{{- if and (kindIs "invalid" $values.serverBlock) (not $values.existingServerBlockConfigmap) }}
+{{- $_ := set $values "serverBlock" (tpl (.Files.Get "resources/nginx/server-block.conf") .) }}
+{{- end }}
+{{- $basePath := printf "%s/charts/nginx/templates" (trimSuffix "/templates" .Template.BasePath) }}
+{{- $context := merge (dict "Values" $values "Template" (dict "BasePath" $basePath "Name" (printf "%s/deployment.yaml" $basePath))) $nginx }}
+{{ include "nginx.serverBlockConfigmap" $context }}
+---
+{{ include "nginx.deployment" $context }}
+{{- end }}
