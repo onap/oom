@@ -1,0 +1,37 @@
+{{/*
+# Copyright © 2026 Deutsche Telekom All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+*/}}
+{{- if .Values.kafka.enabled }}
+{{- $kafka := .Values.kafka }}
+{{- $acls := list
+      (dict "name" $kafka.groupId "type" "group" "operations" (list "Read"))
+      (dict "name" $kafka.dcaeTopic "type" "topic" "operations" (list "Read"))
+      (dict "name" $kafka.policyTopic "type" "topic" "operations" (list "Read"))
+      (dict "name" $kafka.deadLetterTopic "type" "topic" "operations" (list "Write")) }}
+{{- $topics := list
+      (dict "name" $kafka.dcaeTopic)
+      (dict "name" $kafka.policyTopic) }}
+{{- $values := merge (dict "kafkaUser" (dict "acls" $acls) "kafkaTopic" $topics) .Values }}
+{{- $context := merge (dict "Values" $values) . }}
+{{ include "common.kafkauser" $context }}
+---
+{{ include "common.kafkatopic" $context }}
+{{- $deadLetter := dict "name" $kafka.deadLetterTopic "retentionMs" $kafka.deadLetterRetentionMs }}
+{{- $deadLetterValues := merge (dict "kafkaTopic" (list $deadLetter)) .Values }}
+{{- $deadLetterContext := merge (dict "Values" $deadLetterValues) . }}
+{{- $deadLetterTopic := include "common.kafkatopic" $deadLetterContext | fromYaml }}
+{{- $_ := set $deadLetterTopic.spec.config "max.message.bytes" ($kafka.deadLetterMaxMessageBytes | int) }}
+{{ toYaml $deadLetterTopic }}
+{{- end }}

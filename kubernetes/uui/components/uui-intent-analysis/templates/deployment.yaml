@@ -50,6 +50,31 @@ spec:
           value: {{ (urlParse .Values.global.tracing.collector.baseUrl).hostname | quote }}
         - name: COLLECTOR_PORT
           value: {{ .Values.global.tracing.collector.port.zipkin | quote }}
+        - name: KAFKA_NOTIFICATIONS_ENABLED
+          value: {{ .Values.kafka.enabled | quote }}
+        {{- if .Values.kafka.enabled }}
+        - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
+          value: {{ tpl .Values.kafka.bootstrapServers . | quote }}
+        - name: SPRING_KAFKA_SECURITY_PROTOCOL
+          value: SASL_PLAINTEXT
+        - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+          value: SCRAM-SHA-512
+        - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "common.name" . }}-ku
+              key: sasl.jaas.config
+        - name: SPRING_KAFKA_CONSUMER_GROUP_ID
+          value: {{ .Values.kafka.groupId | quote }}
+        - name: KAFKA_DCAE_TOPIC
+          value: {{ .Values.kafka.dcaeTopic | quote }}
+        - name: KAFKA_POLICY_TOPIC
+          value: {{ .Values.kafka.policyTopic | quote }}
+        - name: KAFKA_DEAD_LETTER_TOPIC
+          value: {{ .Values.kafka.deadLetterTopic | quote }}
+        - name: KAFKA_DLT_MAX_REQUEST_SIZE
+          value: {{ .Values.kafka.deadLetterMaxMessageBytes | int | quote }}
+        {{- end }}
         {{- if eq .Values.startup.enabled true }}
         startupProbe:
           httpGet:
@@ -65,8 +90,14 @@ spec:
           periodSeconds: {{ .Values.liveness.periodSeconds }}
         {{- end }}
         readinessProbe:
+          {{- if .Values.kafka.enabled }}
+          httpGet:
+            path: {{ .Values.readiness.path }}
+            port: {{ .Values.readiness.port }}
+          {{- else }}
           tcpSocket:
             port: {{ .Values.readiness.port }}
+          {{- end }}
           periodSeconds: {{ .Values.readiness.periodSeconds }}
         resources: {{ include "common.resources" . | nindent 10 }}
         {{- if .Values.nodeSelector }}
