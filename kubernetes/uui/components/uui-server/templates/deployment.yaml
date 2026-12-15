@@ -15,6 +15,12 @@
 # limitations under the License.
 */}}
 
+{{- range $workload := list . .Subcharts.postgres }}
+{{- $flavor := include "common.flavor" $workload }}
+{{- if not (hasKey $workload.Values.resources $flavor) }}
+{{- fail (printf "%s: unsupported resource flavor %q (choose one of %s)" (include "common.name" $workload) $flavor (keys $workload.Values.resources | sortAlpha | join ", ")) }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {{- include "common.resourceMetadata" . | nindent 2 }}
@@ -23,7 +29,11 @@ spec:
   replicas: {{ .Values.replicaCount }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   template:
-    metadata: {{- include "common.templateMetadata" . | nindent 6 }}
+    {{- $config := tpl (.Files.Get "resources/config/application.properties") . }}
+    {{- $entrypoint := tpl (.Files.Get "resources/entrypoint/run.sh") . }}
+    {{- $configChecksum := list $config $entrypoint | toJson | sha256sum }}
+    {{- $annotations := merge (dict "checksum/config" $configChecksum) (default (dict) .Values.podAnnotations) }}
+    metadata: {{- include "common.templateMetadata" (dict "dot" . "annotations" $annotations) | nindent 6 }}
     spec:
       {{ include "common.podSecurityContext" . | indent 6 | trim }}
       serviceAccountName: {{ include "common.fullname" (dict "suffix" "read" "dot" . ) }}
@@ -32,6 +42,7 @@ spec:
       containers:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
+          {{- include "common.containerSecurityContext" . | nindent 10 }}
           imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
           command:
           - sh
@@ -45,7 +56,7 @@ spec:
           {{- if eq .Values.startup.enabled true }}
           startupProbe:
             httpGet:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
               path: {{ .Values.uuiServer.basePath }}{{ .Values.startup.path }}
             failureThreshold: {{ .Values.startup.failureThreshold }}
             periodSeconds: {{ .Values.startup.periodSeconds }}
@@ -53,14 +64,14 @@ spec:
           {{- if eq .Values.liveness.enabled true }}
           livenessProbe:
             httpGet:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
               path: {{ .Values.uuiServer.basePath }}{{ .Values.liveness.path }}
             periodSeconds: {{ .Values.liveness.periodSeconds }}
             failureThreshold: {{ .Values.liveness.failureThreshold }}
           {{- end }}
           readinessProbe:
             httpGet:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
               path: {{ .Values.uuiServer.basePath }}{{ .Values.readiness.path }}
             periodSeconds: {{ .Values.readiness.periodSeconds }}
           resources: {{ include "common.resources" . | nindent 12 }}
