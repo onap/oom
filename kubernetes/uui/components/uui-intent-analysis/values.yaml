@@ -47,8 +47,19 @@ secrets:
     password: '{{ .Values.postgres.config.pgUserPassword }}'
     passwordPolicy: generate
 
-image: onap/usecase-ui-intent-analysis:16.0.1
+image: onap/usecase-ui-intent-analysis:16.0.1-STAGING-20261215T214429Z
 pullPolicy: Always
+
+# CCVPN notifications on the default OOM Strimzi listener.
+kafka:
+  enabled: true
+  bootstrapServers: '{{ include "common.release" . }}-strimzi-kafka-bootstrap:9092'
+  groupId: uui-intent-analysis
+  dcaeTopic: unauthenticated.CCVPN_CL_DCAE_EVENT
+  policyTopic: unauthenticated.CCVPN_CL_POLICY_EVENT
+  deadLetterTopic: uui-intent-analysis-ccvpn-dlt
+  deadLetterRetentionMs: 604800000
+  deadLetterMaxMessageBytes: 2097152
 
 # flag to enable debugging - application support required
 debugEnabled: false
@@ -67,7 +78,7 @@ service:
 
 startup:
   enabled: true
-  path: /api/usecaseui-intent-analysis/v1/actuator/health
+  path: &healthPath /api/usecaseui-intent-analysis/v1/actuator/health
   port: *svc_port
   periodSeconds: 1
   failureThreshold: 90
@@ -78,6 +89,7 @@ liveness:
   periodSeconds: 10
 
 readiness:
+  path: *healthPath
   port: *svc_port
   periodSeconds: 10
 
@@ -103,7 +115,10 @@ postgres:
 
 securityContext:
   user_id: 100
-  group_id: 655533
+  group_id: 102
+
+containerSecurityContext:
+  readOnlyRootFilesystem: true
 
 readinessCheck:
   wait_for:
