@@ -41,7 +41,7 @@ secrets:
     password: '{{ .Values.postgres.config.pgUserPassword }}'
     passwordPolicy: generate
 
-image: onap/usecase-ui-llm-adaptation:16.0.1
+image: onap/usecase-ui-llm-adaptation:16.0.1-STAGING-20261215T214534Z
 pullPolicy: Always
 
 # flag to enable debugging - application support required
@@ -59,14 +59,17 @@ service:
   - name: http-rest
     port: &svc_port 8084
 
+startup:
+  periodSeconds: 2
+  failureThreshold: 75
+  timeoutSeconds: 3
+
 liveness:
-  initialDelaySeconds: 120
   port: *svc_port
   periodSeconds: 10
   enabled: true
 
 readiness:
-  initialDelaySeconds: 60
   port: *svc_port
   periodSeconds: 10
 
@@ -92,7 +95,10 @@ postgres:
 
 securityContext:
   user_id: 100
-  group_id: 655533
+  group_id: 102
+
+containerSecurityContext:
+  readOnlyRootFilesystem: true
 
 readinessCheck:
   wait_for:

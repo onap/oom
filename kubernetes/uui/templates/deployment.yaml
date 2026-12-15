@@ -14,6 +14,10 @@
 # limitations under the License.
 */}}
 
+{{- $flavor := include "common.flavor" . }}
+{{- if not (hasKey .Values.resources $flavor) }}
+{{- fail (printf "%s: unsupported resource flavor %q (choose one of %s)" .Chart.Name $flavor (keys .Values.resources | sortAlpha | join ", ")) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {{- include "common.resourceMetadata" . | nindent 2 }}
@@ -21,11 +25,21 @@ spec:
   selector: {{- include "common.selectors" . | nindent 4 }}
   replicas: {{ .Values.replicaCount }}
   template:
-    metadata: {{- include "common.templateMetadata" . | nindent 6 }}
+    {{- $configChecksum := include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    {{- $annotations := merge (dict "checksum/config" $configChecksum) (default (dict) .Values.podAnnotations) }}
+    metadata: {{- include "common.templateMetadata" (dict "dot" . "annotations" $annotations) | nindent 6 }}
     spec:
+      {{- include "common.podSecurityContext" . | nindent 6 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
+          {{- include "common.containerSecurityContext" . | nindent 10 }}
           imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
           command:
             - /bin/bash
@@ -42,16 +56,16 @@ spec:
           {{- if eq .Values.liveness.enabled true }}
           livenessProbe:
             tcpSocket:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
             periodSeconds: {{ .Values.liveness.periodSeconds }}
           {{ end -}}
           readinessProbe:
             tcpSocket:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
             periodSeconds: {{ .Values.readiness.periodSeconds }}
           startupProbe:
             tcpSocket:
-              port: {{ index .Values.service.ports 0 "port" }}
+              port: {{ index .Values.service.ports 0 "name" }}
             periodSeconds: {{ .Values.startup.periodSeconds }}
             failureThreshold: {{ .Values.startup.failureThreshold }}
           volumeMounts:
@@ -65,12 +79,6 @@ spec:
           - name: MSB_ADDR
             value: {{ tpl .Values.msbaddr . }}
           resources: {{ include "common.resources" . | nindent 12 }}
-        {{- if .Values.nodeSelector }}
-        nodeSelector: {{ toYaml .Values.nodeSelector | nindent 10 }}
-        {{- end }}
-        {{- if .Values.affinity }}
-        affinity: {{ toYaml .Values.affinity | nindent 10 }}
-        {{- end }}
       volumes:
       - name: config-input
         configMap:
