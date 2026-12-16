@@ -29,9 +29,8 @@ spec:
       - name: {{ include "common.name" . }}
         image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
         imagePullPolicy: {{ .Values.pullPolicy }}
-        command: ["sh", "-c"]
-        args:
-        - ". /uui/run.sh"
+        securityContext:
+          runAsNonRoot: true
         ports: {{ include "common.containerPorts" . | nindent 10 }}
         env:
         - name: POSTGRES_IP
@@ -44,6 +43,8 @@ spec:
           {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "pg-user-creds" "key" "login") | indent 10 }}
         - name: POSTGRES_PASSWORD
           {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "pg-user-creds" "key" "password") | indent 10 }}
+        - name: JAVA_TOOL_OPTIONS
+          value: {{ printf "-XX:MaxRAMPercentage=%v" .Values.maxRamPercentage | quote }}
         - name: TRACING_ENABLED
           value: {{ .Values.global.tracing.enabled | quote }}
         - name: COLLECTOR_HOST
@@ -75,14 +76,5 @@ spec:
         {{- if .Values.affinity }}
         affinity: {{ toYaml .Values.affinity | nindent 10 }}
         {{- end }}
-        volumeMounts:
-        - mountPath: /uui/run.sh
-          name: entrypoint
-          subPath: run.sh
       serviceAccountName: {{ include "common.fullname" (dict "suffix" "read" "dot" . )}}
-      volumes:
-      - name: entrypoint
-        configMap:
-          name: {{ include "common.fullname" . }}-entrypoint
-          defaultMode: 0755
       {{- include "common.imagePullSecrets" . | nindent 6 }}
