@@ -33,12 +33,10 @@ spec:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
           imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
-          command:
-          - sh
-          args:
-          - -c
-          - |
-            bash /uui/run.sh
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
           ports: {{ include "common.containerPorts" . | nindent 10  }}
           # disable liveness probe when breakpoints set in debugger
           # so K8s doesn't restart unresponsive container
@@ -77,6 +75,8 @@ spec:
             value: "$(UUI_SERVER_POSTGRES_SERVICE_PORT)"
           - name: SPRING_OPTS
             value: --spring.config.location=file:/config/application.properties
+          - name: MAX_RAM_PERCENTAGE
+            value: {{ .Values.maxRamPercentage | quote }}
           - name: POSTGRES_DB_NAME
             value: {{ .Values.postgres.config.pgDatabase }}
           - name: POSTGRES_USERNAME
@@ -84,9 +84,6 @@ spec:
           - name: POSTGRES_PASSWORD
             {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "pg-user-creds" "key" "password") | indent 12 }}
           volumeMounts:
-          - mountPath: /uui/run.sh
-            name: entrypoint
-            subPath: run.sh
           - mountPath: /config/application.properties
             name: init-data-input
             subPath: application.properties
@@ -94,8 +91,4 @@ spec:
       - name: init-data-input
         configMap:
           name: {{ include "common.fullname" . }}
-      - name: entrypoint
-        configMap:
-          name: {{ include "common.fullname" . }}-entrypoint
-          defaultMode: 0755
       {{- include "common.imagePullSecrets" . | nindent 6 }}
