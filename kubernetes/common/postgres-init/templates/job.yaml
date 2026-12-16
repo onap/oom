@@ -15,10 +15,12 @@
 # limitations under the License.
 */}}
 
+{{- $psqlImage := include "repositoryGenerator.image.psql" . }}
+{{- $jobName := printf "%s-config-job" (include "common.fullname" .) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "common.fullname" . }}-config-job
+  name: {{ printf "%s-%s" ($jobName | trunc 54 | trimSuffix "-") (printf "%s/%s" $jobName $psqlImage | sha256sum | trunc 8) }}
   namespace: {{ include "common.namespace" . }}
   labels: {{- include "common.labels" . | nindent 4 }}
   {{- if .Values.jobAnnotations }}
@@ -42,7 +44,7 @@ spec:
         args:
         - -c
         - |
-          PGPASSWORD="$PG_ROOT_PASSWORD_INPUT" PG_PASSWORD="$PG_PASSWORD_INPUT" psql -h "$PG_HOST" -U postgres -f /config-input/setup.sql
+          PGPASSWORD="$PG_ROOT_PASSWORD_INPUT" PG_PASSWORD="$PG_PASSWORD_INPUT" psql --set=ON_ERROR_STOP=1 -h "$PG_HOST" -U postgres -f /config-input/setup.sql
         env:
         - name: PG_HOST
           value: "{{ .Values.global.postgres.service.name2 }}"
@@ -60,7 +62,7 @@ spec:
           value: "{{ .Values.config.pgDatabase }}"
         - name: PG_ROOT_PASSWORD_INPUT
           {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" (include "common.postgres.secret.rootPassUID" .) "key" "password") | indent 10 }}
-        image: {{ include "repositoryGenerator.image.psql" . }}
+        image: {{ $psqlImage }}
         imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
         name: {{ include "common.name" . }}-update-config
         volumeMounts:

@@ -15,10 +15,12 @@
 # limitations under the License.
 */}}
 
+{{- $psqlImage := include "repositoryGenerator.image.psql" . }}
+{{- $jobName := printf "%s-init-postgres" (include "common.fullname" .) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "common.fullname" . }}-init-postgres
+  name: {{ printf "%s-%s" ($jobName | trunc 54 | trimSuffix "-") (printf "%s/%s" $jobName $psqlImage | sha256sum | trunc 8) }}
   namespace: {{ include "common.namespace" . }}
   labels:
     app: {{ include "common.name" . }}-job
@@ -42,7 +44,7 @@ spec:
       {{ include "common.readinessCheck.waitFor" . | indent 6 | trim }}
       containers:
       - name: {{ include "common.name" . }}-job
-        image: {{ include "repositoryGenerator.image.psql" . }}
+        image: {{ $psqlImage }}
         imagePullPolicy: {{ .Values.pullPolicy }}
         {{ include "common.containerSecurityContext" . | indent 8 | trim }}
         env:

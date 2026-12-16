@@ -14,11 +14,12 @@
 -- limitations under the License.
 --
 
+-- The schema job can run again when its container image changes.
+
 -- ----------------------------
 -- Table structure for "alarms_additionalinformation"
 -- ----------------------------
-DROP TABLE IF EXISTS alarms_additionalinformation;
-CREATE TABLE alarms_additionalinformation(
+CREATE TABLE IF NOT EXISTS alarms_additionalinformation (
   id serial,
   "header_id" varchar(50) NOT NULL,
   "name" varchar(100) DEFAULT NULL,
@@ -32,8 +33,7 @@ CREATE TABLE alarms_additionalinformation(
 -- ----------------------------
 -- Table structure for "alarms_commoneventheader"
 -- ----------------------------
-DROP TABLE IF EXISTS alarms_commoneventheader;
-CREATE TABLE alarms_commoneventheader (
+CREATE TABLE IF NOT EXISTS alarms_commoneventheader (
   "id" varchar(50) NOT NULL,
   "version" varchar(100) DEFAULT NULL,
   "event_name" varchar(100) DEFAULT NULL,
@@ -67,8 +67,7 @@ CREATE TABLE alarms_commoneventheader (
 -- ----------------------------
 -- Table structure for "performance_additionalinformation"
 -- ----------------------------
-DROP TABLE IF EXISTS performance_additionalinformation;
-CREATE TABLE performance_additionalinformation (
+CREATE TABLE IF NOT EXISTS performance_additionalinformation (
   id serial,
   "header_id" varchar(50) NOT NULL,
   "name" varchar(100) DEFAULT NULL,
@@ -82,8 +81,7 @@ CREATE TABLE performance_additionalinformation (
 -- ----------------------------
 -- Table structure for "performance_commoneventheader"
 -- ----------------------------
-DROP TABLE IF EXISTS performance_commoneventheader;
-CREATE TABLE performance_commoneventheader (
+CREATE TABLE IF NOT EXISTS performance_commoneventheader (
   "id" varchar(50) NOT NULL,
   "version" varchar(100) DEFAULT NULL,
   "event_name" varchar(100) DEFAULT NULL,
@@ -108,8 +106,7 @@ CREATE TABLE performance_commoneventheader (
 -- ----------------------------
 -- Table structure for service_instances
 -- ----------------------------
-DROP TABLE IF EXISTS service_instances;
-CREATE TABLE service_instances  (
+CREATE TABLE IF NOT EXISTS service_instances (
   "id" varchar(50) NOT NULL,
   "service_instance_id" varchar(100) NOT NULL,
   "customer_id" varchar(50) NOT NULL,
@@ -123,8 +120,7 @@ CREATE TABLE service_instances  (
 -- ----------------------------
 -- Table structure for service_instance_operations
 -- ----------------------------
-DROP TABLE IF EXISTS service_instance_operations;
-CREATE TABLE service_instance_operations  (
+CREATE TABLE IF NOT EXISTS service_instance_operations (
   "service_instance_id" varchar(100) NOT NULL,
   "operation_id" varchar(100) NOT NULL,
   "operation_type" varchar(50) NOT NULL,
@@ -138,8 +134,7 @@ CREATE TABLE service_instance_operations  (
 -- ----------------------------
 -- Table structure for sort_master
 -- ----------------------------
-DROP TABLE IF EXISTS sort_master;
-CREATE TABLE sort_master  (
+CREATE TABLE IF NOT EXISTS sort_master (
   "sort_type" varchar(50) NOT NULL,
   "sort_code" varchar(10) NOT NULL,
   "sort_value" varchar(100) NOT NULL,
@@ -148,10 +143,9 @@ CREATE TABLE sort_master  (
 );
 
 -- ----------------------------
--- Table structure for sort_master
+-- Table structure for instance_performance
 -- ----------------------------
-DROP TABLE IF EXISTS instance_performance;
-CREATE TABLE instance_performance
+CREATE TABLE IF NOT EXISTS instance_performance
 (
     id                   serial not null
         constraint instance_performance_pk
@@ -166,8 +160,7 @@ CREATE TABLE instance_performance
 -- ----------------------------
 -- Table structure for ccvpn_instance
 -- ----------------------------
-DROP TABLE IF EXISTS ccvpn_instance;
-CREATE TABLE ccvpn_instance
+CREATE TABLE IF NOT EXISTS ccvpn_instance
 (
     id                          serial not null
         constraint ccvpn_instance_pk
@@ -191,8 +184,7 @@ CREATE TABLE ccvpn_instance
 -- ----------------------------
 -- Table structure for intent_model
 -- ----------------------------
-DROP TABLE IF EXISTS intent_model;
-create table intent_model
+CREATE TABLE IF NOT EXISTS intent_model
 (
     id          serial not null
         constraint intent_model_pk
@@ -208,8 +200,7 @@ create table intent_model
 -- ----------------------------
 -- Table structure for intent_instance
 -- ----------------------------
-DROP TABLE IF EXISTS intent_instance;
-create table intent_instance
+CREATE TABLE IF NOT EXISTS intent_instance
 (
     id                   serial not null
         constraint intent_instance_pk
@@ -226,20 +217,22 @@ create table intent_instance
 -- ----------------------------
 -- import initial data for sort_master
 -- ----------------------------
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1001', 'Creating', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1002', 'Deleting', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1003', 'Scaling', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1004', 'Healing', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1005', 'Updating', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1001', '创建', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1002', '删除', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1003', '缩扩容', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1004', '自愈', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationType', '1005', '更新', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2001', 'Successful', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2002', 'Failed', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2003', 'In Progress', 'en');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2001', '成功', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2002', '失败', 'cn');
-INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES ('operationResult', '2003', '执行中', 'cn');
+INSERT INTO sort_master (sort_type, sort_code, sort_value, language) VALUES
+  ('operationType', '1001', 'Creating', 'en'),
+  ('operationType', '1002', 'Deleting', 'en'),
+  ('operationType', '1003', 'Scaling', 'en'),
+  ('operationType', '1004', 'Healing', 'en'),
+  ('operationType', '1005', 'Updating', 'en'),
+  ('operationType', '1001', '创建', 'cn'),
+  ('operationType', '1002', '删除', 'cn'),
+  ('operationType', '1003', '缩扩容', 'cn'),
+  ('operationType', '1004', '自愈', 'cn'),
+  ('operationType', '1005', '更新', 'cn'),
+  ('operationResult', '2001', 'Successful', 'en'),
+  ('operationResult', '2002', 'Failed', 'en'),
+  ('operationResult', '2003', 'In Progress', 'en'),
+  ('operationResult', '2001', '成功', 'cn'),
+  ('operationResult', '2002', '失败', 'cn'),
+  ('operationResult', '2003', '执行中', 'cn')
+ON CONFLICT (sort_type, sort_code, language) DO NOTHING;
 
