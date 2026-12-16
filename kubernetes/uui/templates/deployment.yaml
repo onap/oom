@@ -27,15 +27,8 @@ spec:
         - name: {{ include "common.name" . }}
           image: {{ include "repositoryGenerator.repository" . }}/{{ .Values.image }}
           imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
-          command:
-            - /bin/bash
-            - -c
-            - |
-              echo "*** /opt"
-              ls -lh /opt/
-              echo "*** /opt/app"
-              ls -lh /opt/app/
-              /home/uui/uuiStartup.sh
+          securityContext:
+            runAsNonRoot: true
           ports: {{ include "common.containerPorts" . | nindent 10  }}
           # disable liveness probe when breakpoints set in debugger
           # so K8s doesn't restart unresponsive container
@@ -55,12 +48,14 @@ spec:
             periodSeconds: {{ .Values.startup.periodSeconds }}
             failureThreshold: {{ .Values.startup.failureThreshold }}
           volumeMounts:
-          - mountPath: /home/uui/server.xml
+          - mountPath: /app/tomcat/conf/server.xml
             name: config-input
             subPath: server.xml
-          - mountPath: /home/uui/web.xml
+            readOnly: true
+          - mountPath: /app/tomcat/conf/web.xml
             name: config-input
             subPath: web.xml
+            readOnly: true
           env:
           - name: MSB_ADDR
             value: {{ tpl .Values.msbaddr . }}
