@@ -1,0 +1,153 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+name: Build OOM Helm charts
+
+# yamllint disable-line rule:truthy
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: Trusted Git ref for a branch build
+        type: string
+      source_revision:
+        description: Expected commit SHA when the caller already knows it
+        type: string
+      gerrit_branch:
+        description: Target branch of a Gerrit patchset
+        type: string
+      gerrit_refspec:
+        description: Gerrit patchset ref
+        type: string
+      skip_lint:
+        description: Skip Helm lint for release builds
+        type: boolean
+        default: false
+      upload_packages:
+        description: Upload the chart archives and their build manifest
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Validate checkout inputs
+        id: validate
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          GERRIT_BRANCH: ${{ inputs.gerrit_branch }}
+          GERRIT_REFSPEC: ${{ inputs.gerrit_refspec }}
+        run: |
+          if [[ -n "$GERRIT_REFSPEC" ]]; then
+            if [[ -z "$GERRIT_BRANCH" || -n "$SOURCE_REF" || -z "$SOURCE_REVISION" ]]; then
+              echo "::error::A patchset build requires a Gerrit branch, ref and expected revision."
+              exit 1
+            fi
+          elif [[ -z "$SOURCE_REF" || -n "$GERRIT_BRANCH" ]]; then
+            echo "::error::A branch build requires a source ref."
+            exit 1
+          fi
+          if [[ -n "$SOURCE_REVISION" && ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The expected revision must be a full commit SHA."
+            exit 1
+          fi
+
+      - name: Check out OOM
+        uses: lfreleng-actions/checkout-gerrit-change-action@8721c15dacdd703064df5ade1416f7e5590b65f3  # v1.4.1
+        with:
+          ref: ${{ inputs.source_ref }}
+          gerrit-refspec: ${{ inputs.gerrit_refspec }}
+          gerrit-project: oom
+          gerrit-branch: ${{ inputs.gerrit_branch }}
+          gerrit-url: https://gerrit.onap.org/r
+          persist-credentials: false
+
+      - name: Confirm source revision
+        env:
+          EXPECTED_REVISION: ${{ inputs.source_revision }}
+        run: |
+          revision=$(git rev-parse HEAD)
+          if [[ -n "$EXPECTED_REVISION" && "$revision" != "$EXPECTED_REVISION" ]]; then
+            echo "::error::Checked-out revision differs from the requested revision."
+            exit 1
+          fi
+          printf 'OOM source revision: %s\n' "$revision" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+        with:
+          version: v3.8.2
+
+      - name: Set up ChartMuseum credentials
+        id: chartmuseum-credentials
+        run: |
+          password=$(openssl rand -hex 24)
+          printf '::add-mask::%s\n' "$password"
+          printf 'password=%s\n' "$password" >> "$GITHUB_OUTPUT"
+
+      - name: Start ChartMuseum
+        id: chartmuseum
+        uses: lfreleng-actions/chartmuseum-action@dde8c51d7ab90f3187a5d3b49e1f38472b98dcc8  # v0.2.2
+        with:
+          version: v0.16.0
+          directory: .chartstorage
+          password: ${{ steps.chartmuseum-credentials.outputs.password }}
+          exit: 'false'
+          enable_cache: 'false'
+          helm_repo_name: local
+
+      - name: Configure the Helm client
+        env:
+          CHARTMUSEUM_IP: ${{ steps.chartmuseum.outputs.container_ip }}
+          CHARTMUSEUM_PASSWORD: ${{ steps.chartmuseum-credentials.outputs.password }}
+        run: |
+          helm plugin install --version v0.10.3 https://github.com/chartmuseum/helm-push.git
+          helm repo add onap "http://$CHARTMUSEUM_IP:8080" \
+            --username chartmuseum --password "$CHARTMUSEUM_PASSWORD"
+
+      - name: Build charts
+        env:
+          SKIP_LINT: ${{ inputs.skip_lint && 'TRUE' || 'FALSE' }}
+        run: make -C kubernetes HELM_BIN=helm all -j2
+
+      - name: Stage chart packages
+        if: inputs.upload_packages
+        run: |
+          shopt -s nullglob
+          charts=(kubernetes/dist/packages/*.tgz)
+          umbrella=(kubernetes/dist/packages/onap-[0-9]*.tgz)
+          if (( ${#umbrella[@]} != 1 )); then
+            echo "::error::Expected one packaged ONAP umbrella chart."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/oom-helm-packages"
+          cp -- "${charts[@]}" "$RUNNER_TEMP/oom-helm-packages/"
+          revision=$(git rev-parse HEAD)
+          cd "$RUNNER_TEMP/oom-helm-packages"
+          printf '%s\n' "$revision" > source-revision.txt
+          sha256sum -- *.tgz > SHA256SUMS
+
+      - name: Upload chart packages
+        if: inputs.upload_packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: oom-helm-packages
+          path: ${{ runner.temp }}/oom-helm-packages/
+          if-no-files-found: error
+
+      - name: Stop ChartMuseum
+        if: always() && steps.chartmuseum.outputs.cid != ''
+        env:
+          CHARTMUSEUM_CONTAINER: ${{ steps.chartmuseum.outputs.cid }}
+        run: docker rm -f "$CHARTMUSEUM_CONTAINER"
