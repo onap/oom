@@ -1,0 +1,328 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+name: Gerrit OOM Verify
+
+# yamllint disable-line rule:truthy
+on:
+  workflow_dispatch:
+    inputs:
+      GERRIT_BRANCH:
+        description: Gerrit target branch
+        type: string
+      GERRIT_CHANGE_ID:
+        description: Gerrit Change-Id
+        type: string
+      GERRIT_CHANGE_NUMBER:
+        description: Gerrit change number
+        type: string
+      GERRIT_CHANGE_URL:
+        description: Gerrit change URL
+        type: string
+      GERRIT_EVENT_TYPE:
+        description: Gerrit event type
+        type: string
+      GERRIT_PATCHSET_NUMBER:
+        description: Gerrit patchset number
+        type: string
+      GERRIT_PATCHSET_REVISION:
+        description: Gerrit patchset commit SHA
+        type: string
+      GERRIT_PROJECT:
+        description: Gerrit project
+        type: string
+      GERRIT_REFSPEC:
+        description: Gerrit patchset ref
+        type: string
+      GERRIT_COMMENT:
+        description: Gerrit comment requesting a rerun
+        type: string
+
+permissions: {}
+
+concurrency:
+  # Supersede reruns of the same patchset. A delayed event for an earlier
+  # patchset must not cancel verification of a newer one.
+  group: ${{ github.workflow }}-${{ inputs.GERRIT_CHANGE_NUMBER || github.run_id }}-${{ inputs.GERRIT_PATCHSET_NUMBER }}
+  cancel-in-progress: true
+
+env:
+  GERRIT_API: https://gerrit.onap.org/r
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'onap/oom' &&
+      github.ref == 'refs/heads/master' &&
+      inputs.GERRIT_PROJECT == 'oom' &&
+      inputs.GERRIT_BRANCH == 'master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      active: ${{ steps.patchset.outputs.active }}
+      helm: ${{ steps.files.outputs.helm }}
+      docs: ${{ steps.files.outputs.docs }}
+      images: ${{ steps.files.outputs.images }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Inspect Gerrit patchset
+        id: patchset
+        shell: bash
+        env:
+          CHANGE_NUMBER: ${{ inputs.GERRIT_CHANGE_NUMBER }}
+          PATCHSET_NUMBER: ${{ inputs.GERRIT_PATCHSET_NUMBER }}
+          REVISION: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+          REFSPEC: ${{ inputs.GERRIT_REFSPEC }}
+        run: |
+          if [[ ! "$CHANGE_NUMBER" =~ ^[1-9][0-9]{0,9}$ ||
+                ! "$PATCHSET_NUMBER" =~ ^[1-9][0-9]{0,9}$ ||
+                ! "$REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid Gerrit change, patchset or revision."
+            exit 1
+          fi
+          shard=$(printf '%02d' "$((10#$CHANGE_NUMBER % 100))")
+          if [[ "$REFSPEC" != "refs/changes/$shard/$CHANGE_NUMBER/$PATCHSET_NUMBER" ]]; then
+            echo "::error::Gerrit ref does not match the change and patchset."
+            exit 1
+          fi
+          change=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 \
+            "$GERRIT_API/changes/$CHANGE_NUMBER?o=CURRENT_REVISION" | sed '1d')
+          jq -e '.project == "oom" and .branch == "master" and (.current_revision | type == "string")' \
+            <<< "$change" >/dev/null
+          if ! jq -e --arg revision "$REVISION" \
+            '.status == "NEW" and .current_revision == $revision' <<< "$change" >/dev/null; then
+            echo "Skipping a closed change or superseded patchset."
+            exit 0
+          fi
+          jq -e --arg revision "$REVISION" --argjson patchset "$PATCHSET_NUMBER" \
+            '.revisions[$revision]._number == $patchset' <<< "$change" >/dev/null
+          echo 'active=true' >> "$GITHUB_OUTPUT"
+          jq -r '"work_in_progress=\(.work_in_progress // false)"' <<< "$change" >> "$GITHUB_OUTPUT"
+
+      - name: Clear the previous OOM Actions vote
+        if: steps.patchset.outputs.active == 'true' && vars.OOM_GHA_VOTING_ENABLED == 'true'
+        uses: lfreleng-actions/gerrit-review-action@878dd5375e7409b59acabbb629acf76e4dd4dcb6  # v1.4.0
+        with:
+          host: ${{ vars.GERRIT_SERVER }}
+          username: ${{ vars.GERRIT_SSH_USER }}
+          known_hosts: ${{ vars.GERRIT_KNOWN_HOSTS }}
+          key: ${{ secrets.GERRIT_SSH_PRIVKEY }}
+          gerrit-change-number: ${{ inputs.GERRIT_CHANGE_NUMBER }}
+          gerrit-patchset-number: ${{ inputs.GERRIT_PATCHSET_NUMBER }}
+          vote-type: clear
+
+      - name: Select checks from changed files
+        id: files
+        if: steps.patchset.outputs.active == 'true'
+        shell: bash
+        env:
+          CHANGE_NUMBER: ${{ inputs.GERRIT_CHANGE_NUMBER }}
+          REVISION: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+          EVENT_TYPE: ${{ inputs.GERRIT_EVENT_TYPE }}
+          WORK_IN_PROGRESS: ${{ steps.patchset.outputs.work_in_progress }}
+        run: |
+          files=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 \
+            "$GERRIT_API/changes/$CHANGE_NUMBER/revisions/$REVISION/files/" | sed '1d')
+          jq -er --arg wip "$WORK_IN_PROGRESS" --arg event "$EVENT_TYPE" '
+            if type != "object" then error("Expected a map of changed paths") else . end
+            | [to_entries[] | .key, (.value.old_path // empty)] as $paths
+            | ($wip != "true" or $event == "comment-added") as $helm_allowed
+            | "helm=\($helm_allowed and any($paths[]; startswith("kubernetes/")))",
+              "docs=\(any($paths[]; startswith("docs/")))",
+              "images=\($helm_allowed)"
+          ' <<< "$files" >> "$GITHUB_OUTPUT"
+
+  helm:
+    needs: prepare
+    if: needs.prepare.outputs.helm == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/oom-helm-build.yaml
+    with:
+      source_revision: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+      gerrit_branch: ${{ inputs.GERRIT_BRANCH }}
+      gerrit_refspec: ${{ inputs.GERRIT_REFSPEC }}
+
+  image-verify:
+    needs: prepare
+    if: needs.prepare.outputs.images == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check out Gerrit patchset
+        uses: lfreleng-actions/checkout-gerrit-change-action@8721c15dacdd703064df5ade1416f7e5590b65f3  # v1.4.1
+        with:
+          gerrit-refspec: ${{ inputs.GERRIT_REFSPEC }}
+          gerrit-project: oom
+          gerrit-branch: ${{ inputs.GERRIT_BRANCH }}
+          gerrit-url: https://gerrit.onap.org/r
+          persist-credentials: false
+
+      - name: Verify release image tags
+        env:
+          EXPECTED_REVISION: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+          make -C kubernetes check-for-staging-images
+
+  lint:
+    needs: prepare
+    if: needs.prepare.outputs.active == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Install checkbashisms
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts
+
+      - name: Check out Gerrit patchset
+        uses: lfreleng-actions/checkout-gerrit-change-action@8721c15dacdd703064df5ade1416f7e5590b65f3  # v1.4.1
+        with:
+          gerrit-refspec: ${{ inputs.GERRIT_REFSPEC }}
+          gerrit-project: oom
+          gerrit-branch: ${{ inputs.GERRIT_BRANCH }}
+          gerrit-url: https://gerrit.onap.org/r
+          persist-credentials: false
+
+      - name: Confirm source revision
+        env:
+          EXPECTED_REVISION: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+
+      - name: Run bashisms and pre-commit checks
+        uses: lfreleng-actions/tox-run-action@4d7042009e20f30c7f26a7ba9c8b3985c2f25c45  # v1.0.1
+        env:
+          TOX_OVERRIDE: testenv.default_base_python=python3.10
+        with:
+          # tox itself requires Python 3.11 or newer.
+          python-version: |
+            3.10
+            3.13
+          tox-envs: checkbashisms,pre-commit
+
+  docs:
+    name: ${{ matrix.name }}
+    needs: prepare
+    if: needs.prepare.outputs.docs == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Doc8
+            environments: '["doc8"]'
+            path: .
+            python: '3.10'
+          - name: Sphinx link check
+            environments: '["docs-linkcheck"]'
+            path: docs
+            python: '3.13'
+    # yamllint disable-line rule:line-length
+    uses: lfreleng-actions/generic-workflows/.github/workflows/tox-verify.yaml@7b5720020b61b6aead324badce794089cc2ae208  # v0.8.2
+    with:
+      tox_envs: ${{ matrix.environments }}
+      path_prefix: ${{ matrix.path }}
+      python_version: ${{ matrix.python }}
+      gerrit_refspec: ${{ inputs.GERRIT_REFSPEC }}
+      gerrit_project: oom
+      gerrit_branch: ${{ inputs.GERRIT_BRANCH }}
+      gerrit_url: https://gerrit.onap.org/r
+      runs_on: ubuntu-24.04
+      harden_runner_egress: audit
+
+  report:
+    if: ${{ !cancelled() && needs.prepare.outputs.active == 'true' }}
+    needs: [prepare, helm, image-verify, lint, docs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check that the patchset is still current
+        id: current
+        shell: bash
+        env:
+          CHANGE_NUMBER: ${{ inputs.GERRIT_CHANGE_NUMBER }}
+          PATCHSET_NUMBER: ${{ inputs.GERRIT_PATCHSET_NUMBER }}
+          REVISION: ${{ inputs.GERRIT_PATCHSET_REVISION }}
+        run: |
+          change=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 \
+            "$GERRIT_API/changes/$CHANGE_NUMBER?o=CURRENT_REVISION" | sed '1d')
+          jq -e '.project == "oom" and .branch == "master" and (.current_revision | type == "string")' \
+            <<< "$change" >/dev/null
+          if jq -e --arg revision "$REVISION" --argjson patchset "$PATCHSET_NUMBER" \
+            '.status == "NEW" and .current_revision == $revision and .revisions[$revision]._number == $patchset' \
+            <<< "$change" >/dev/null; then
+            echo 'active=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping the result for a closed change or superseded patchset."
+          fi
+
+      - name: Collect check results
+        id: result
+        if: steps.current.outputs.active == 'true'
+        shell: bash
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          HELM_RESULT: ${{ needs.helm.result }}
+          IMAGE_RESULT: ${{ needs.image-verify.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          HELM_REQUIRED: ${{ needs.prepare.outputs.helm }}
+          IMAGES_REQUIRED: ${{ needs.prepare.outputs.images }}
+          DOCS_REQUIRED: ${{ needs.prepare.outputs.docs }}
+        run: |
+          result_matches() {
+            [[ ( "$1" == true && "$2" == success ) || ( "$1" == false && "$2" == skipped ) ]]
+          }
+          if [[ "$PREPARE_RESULT" == success && "$LINT_RESULT" == success ]] &&
+              result_matches "$HELM_REQUIRED" "$HELM_RESULT" &&
+              result_matches "$IMAGES_REQUIRED" "$IMAGE_RESULT" &&
+              result_matches "$DOCS_REQUIRED" "$DOCS_RESULT"; then
+            echo 'vote=success' >> "$GITHUB_OUTPUT"
+          else
+            echo 'vote=failure' >> "$GITHUB_OUTPUT"
+          fi
+          printf 'Prepare: %s\nLint: %s\nHelm: %s\nImages: %s\nDocs: %s\n' \
+            "$PREPARE_RESULT" "$LINT_RESULT" "$HELM_RESULT" "$IMAGE_RESULT" "$DOCS_RESULT" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report OOM verification to Gerrit
+        if: steps.current.outputs.active == 'true'
+        uses: lfreleng-actions/gerrit-review-action@878dd5375e7409b59acabbb629acf76e4dd4dcb6  # v1.4.0
+        with:
+          host: ${{ vars.GERRIT_SERVER }}
+          username: ${{ vars.GERRIT_SSH_USER }}
+          known_hosts: ${{ vars.GERRIT_KNOWN_HOSTS }}
+          key: ${{ secrets.GERRIT_SSH_PRIVKEY }}
+          gerrit-change-number: ${{ inputs.GERRIT_CHANGE_NUMBER }}
+          gerrit-patchset-number: ${{ inputs.GERRIT_PATCHSET_NUMBER }}
+          vote-type: ${{ steps.result.outputs.vote }}
+          # A WIP run that skipped Helm and images cannot clear the merge gate.
+          comment-only: ${{ vars.OOM_GHA_VOTING_ENABLED != 'true' || needs.prepare.outputs.images == 'false' }}
+
+      - name: Fail the workflow when a required check failed
+        if: steps.result.outputs.vote == 'failure'
+        run: exit 1
