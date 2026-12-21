@@ -80,14 +80,25 @@ global:
       - username: bpel
         password: password1$
   so:
+    postgresql:
+      enabled: false
+      # The shared OOM primary service and its bootstrap password Secret.
+      host: tcp-pgset-primary
+      port: 5432
+      rootSecret: '{{ include "common.postgres.secret.rootPassSecretName" (dict "dot" . "chartName" "postgres") }}'
     auth:
       enabled: true
       rbacEnabled: false
 
+# Security context for the PostgreSQL provisioning job.
+securityContext:
+  user_id: 26
+  group_id: 26
+
 readinessCheck:
   wait_for:
     jobs:
-      - '{{ include "common.release" . }}-so-mariadb-config-job'
+      - '{{ include "so.helpers.databaseJob" . }}'
 
 #################################################################
 # Secrets metaconfig

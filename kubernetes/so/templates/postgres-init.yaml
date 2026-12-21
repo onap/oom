@@ -1,0 +1,75 @@
+{{- if .Values.global.so.postgresql.enabled }}
+{{- range $component := list "so-nssmf-adapter" "so-etsi-sol005-adapter" "so-etsi-nfvo-ns-lcm" "so-cnfm-lcm" }}
+{{- if (index $.Values $component).enabled }}
+{{- fail (printf "%s still uses SO's MariaDB databases and cannot be enabled with SO PostgreSQL" $component) }}
+{{- end }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "so.helpers.databaseJob" . }}
+  namespace: {{ include "common.namespace" . }}
+  labels: {{- include "common.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: {{- include "common.labels" . | nindent 8 }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- include "common.podSecurityContext" . | nindent 6 }}
+      containers:
+      - name: provision
+        image: {{ include "repositoryGenerator.image.psql" . }}
+        imagePullPolicy: {{ .Values.global.pullPolicy | default .Values.pullPolicy }}
+        command: ["sh", "-eu", "-c"]
+        args:
+        - |
+          psql -X -v ON_ERROR_STOP=1 -d postgres -f /config/roles.sql
+          for db in catalogdb requestdb camundabpmn; do
+            PGUSER="$SO_OWNER" PGPASSWORD="$SO_OWNER_PASSWORD" psql -X -v ON_ERROR_STOP=1 -d "$db" -f /config/grants.sql
+          done
+        env:
+        - name: PGHOST
+          value: {{ .Values.global.so.postgresql.host | quote }}
+        - name: PGPORT
+          value: {{ .Values.global.so.postgresql.port | quote }}
+        - name: PGUSER
+          value: postgres
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ tpl .Values.global.so.postgresql.rootSecret . }}
+              key: password
+        - name: SO_OWNER
+          {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "db-admin-creds" "key" "login") | nindent 10 }}
+        - name: SO_OWNER_PASSWORD
+          {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "db-admin-creds" "key" "password") | nindent 10 }}
+        - name: SO_USER
+          {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "db-user-creds" "key" "login") | nindent 10 }}
+        - name: SO_USER_PASSWORD
+          {{- include "common.secret.envFromSecretFast" (dict "global" . "uid" "db-user-creds" "key" "password") | nindent 10 }}
+        resources: {{ include "common.resources" . | nindent 10 }}
+        {{- include "common.containerSecurityContext" . | nindent 8 }}
+        volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: {{ include "common.fullname" . }}-postgres-init
+      {{- include "common.imagePullSecrets" . | nindent 6 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "common.fullname" . }}-postgres-init
+  namespace: {{ include "common.namespace" . }}
+  labels: {{- include "common.labels" . | nindent 4 }}
+data:
+{{ (.Files.Glob "resources/postgres/*.sql").AsConfig | indent 2 }}
+{{- end }}
